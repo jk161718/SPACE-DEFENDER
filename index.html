@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Space Defender - Retro Neon Edition</title>
+  <style>
+    * {
+      touch-action: manipulation; /* スマホのダブルタップ拡大を防止 */
+      box-sizing: border-box;
+      user-select: none; /* テキスト選択を防止 */
+      -webkit-user-select: none;
+    }
+    body {
+      margin: 0;
+      padding: 10px;
+      background-color: #050508;
+      color: #fff;
+      font-family: 'Courier New', Courier, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    h1 {
+      margin: 0 0 5px 0;
+      font-size: 20px;
+      color: #00ffcc;
+      text-shadow: 0 0 8px #00ffcc;
+      letter-spacing: 2px;
+    }
+    #game-container {
+      position: relative;
+      border: 2px solid #00ffcc;
+      box-shadow: 0 0 15px #00ffcc, inset 0 0 10px rgba(0, 255, 204, 0.2);
+      border-radius: 4px;
+      max-width: 100%;
+    }
+    canvas {
+      background-color: #000;
+      display: block;
+      max-width: 100%;
+      height: auto;
+    }
+    
+    /* タッチコントローラー（スマホ用） */
+    #touch-controls {
+      display: flex;
+      justify-content: space-between;
+      width: 100%;
+      max-width: 600px;
+      margin-top: 15px;
+      gap: 15px;
+      padding: 0 10px;
+    }
+    .d-pad {
+      display: flex;
+      gap: 10px;
+      flex: 1;
+    }
+    .btn {
+      background: rgba(0, 255, 204, 0.1);
+      border: 2px solid #00ffcc;
+      color: #00ffcc;
+      font-size: 20px;
+      font-weight: bold;
+      border-radius: 8px;
+      padding: 15px 0;
+      text-align: center;
+      box-shadow: 0 0 8px rgba(0, 255, 204, 0.4);
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .btn:active {
+      background: #00ffcc;
+      color: #000;
+      box-shadow: 0 0 15px #00ffcc;
+    }
+    .btn-move {
+      flex: 1;
+    }
+    .btn-fire {
+      flex: 1.2;
+      border-color: #ff007f;
+      color: #ff007f;
+      background: rgba(255, 0, 127, 0.1);
+      box-shadow: 0 0 8px rgba(255, 0, 127, 0.4);
+    }
+    .btn-fire:active {
+      background: #ff007f;
+      color: #fff;
+      box-shadow: 0 0 15px #ff007f;
+    }
+
+    .controls-hint {
+      margin-top: 8px;
+      font-size: 11px;
+      color: #888;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>SPACE DEFENDER</h1>
+  <div id="game-container">
+    <canvas id="gameCanvas" width="600" height="500"></canvas>
+  </div>
+
+  <!-- スマホ用タッチUI -->
+  <div id="touch-controls">
+    <div class="d-pad">
+      <div class="btn btn-move" id="btn-left">◀</div>
+      <div class="btn btn-move" id="btn-right">▶</div>
+    </div>
+    <div class="btn btn-fire" id="btn-fire">FIRE</div>
+  </div>
+
+  <div class="controls-hint">
+    PC操作: [←/→] 移動 | [SPACE] 発射 | [R] リスタート
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // --- Web Audio API (効果音生成) ---
+    let audioCtx = null;
+    function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+    function playSound(type) {
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+      if (type === 'shoot') { osc.type = 'square'; osc.frequency.setValueAtTime(800, now); osc.frequency.exponentialRampToValueAtTime(200, now + 0.1); gain.gain.setValueAtTime(0.1, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.1); osc.start(now); osc.stop(now + 0.1); }
+      else if (type === 'explosion') { osc.type = 'sawtooth'; osc.frequency.setValueAtTime(150, now); osc.frequency.linearRampToValueAtTime(40, now + 0.15); gain.gain.setValueAtTime(0.2, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15); osc.start(now); osc.stop(now + 0.15); }
+      else if (type === 'boss') { osc.type = 'sine'; osc.frequency.setValueAtTime(523, now); osc.frequency.setValueAtTime(784, now + 0.1); osc.frequency.setValueAtTime(1046, now + 0.2); gain.gain.setValueAtTime(0.15, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3); osc.start(now); osc.stop(now + 0.3); }
+      else if (type === 'bunker') { osc.type = 'square'; osc.frequency.setValueAtTime(100, now); osc.frequency.linearRampToValueAtTime(50, now + 0.05); gain.gain.setValueAtTime(0.1, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.05); osc.start(now); osc.stop(now + 0.05); }
+      else if (type === 'gameover') { osc.type = 'sawtooth'; osc.frequency.setValueAtTime(300, now); osc.frequency.linearRampToValueAtTime(80, now + 0.5); gain.gain.setValueAtTime(0.3, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5); osc.start(now); osc.stop(now + 0.5); }
+    }
+
+    // --- 入力管理 (キーボード + タッチ) ---
+    const keys = {};
+
+    // PCキーボード
+    window.addEventListener('keydown', (e) => { 
+      initAudio(); keys[e.code] = true; 
+      if (e.code === 'Space' && e.target === document.body) e.preventDefault(); 
+      if ((isGameOver || isGameClear) && e.code === 'KeyR') resetGame(); 
+    });
+    window.addEventListener('keyup', (e) => keys[e.code] = false);
+
+    // スマホタッチイベント
+    function setupTouchBtn(elementId, keyCode) {
+      const btn = document.getElementById(elementId);
+      const start = (e) => {
+        e.preventDefault();
+        initAudio();
+        if (isGameOver || isGameClear) {
+          resetGame();
+        } else {
+          keys[keyCode] = true;
+        }
+      };
+      const end = (e) => {
+        e.preventDefault();
+        keys[keyCode] = false;
+      };
+
+      btn.addEventListener('touchstart', start, { passive: false });
+      btn.addEventListener('touchend', end, { passive: false });
+      btn.addEventListener('mousedown', start);
+      btn.addEventListener('mouseup', end);
+    }
+
+    setupTouchBtn('btn-left', 'ArrowLeft');
+    setupTouchBtn('btn-right', 'ArrowRight');
+    setupTouchBtn('btn-fire', 'Space');
+
+    // リスタート用画面タップ
+    canvas.addEventListener('touchstart', (e) => {
+      initAudio();
+      if (isGameOver || isGameClear) {
+        e.preventDefault();
+        resetGame();
+      }
+    }, { passive: false });
+
+    // --- ゲーム設定 ---
+    let score = 0;
+    let isGameOver = false;
+    let isGameClear = false;
+
+    // プレイヤー（自機）
+    const player = { x: canvas.width / 2 - 15, y: canvas.height - 30, width: 30, height: 16, speed: 5, color: '#00ffcc' };
+    
+    // 弾
+    let playerBullets = [];
+    const playerBulletSpeed = 7;
+    let lastShotTime = 0;
+    const shootDelay = 250;
+
+    // 敵の弾
+    let enemyBullets = [];
+    const enemyBulletSpeed = 3;
+    let lastEnemyShotTime = 0;
+    let enemyShootInterval = 1500;
+
+    // 敵（エイリアン）
+    let enemies = [];
+    const enemyRows = 4;
+    const enemyCols = 8;
+    const enemyWidth = 28;
+    const enemyHeight = 20;
+    const enemyPaddingH = 20;
+    const enemyPaddingV = 15;
+    const enemyOffsetTop = 60;
+    let enemyDirection = 1;
+    let enemySpeed = 1.0;
+    const enemyDropDistance = 15;
+
+    // ボーナスボス (赤色UFO)
+    const bossShip = { x: -60, y: 30, width: 45, height: 18, speed: 2.2, active: false, color: '#ff0000', points: 500 };
+    let lastBossSpawnCheck = Date.now();
+    const bossCheckInterval = 10000;
+
+    // 防衛壁 (バンカー)
+    const bunkerCount = 4;
+    const bunkerWidth = 54;
+    const bunkerHeight = 36;
+    const bunkerY = canvas.height - 90;
+    const bunkerBlockSize = 3;
+    let bunkers = [];
+
+    function initBunkers() {
+      bunkers = [];
+      const spacing = (canvas.width - (bunkerCount * bunkerWidth)) / (bunkerCount + 1);
+      for (let b = 0; b < bunkerCount; b++) {
+        const startX = spacing + b * (bunkerWidth + spacing);
+        const blocks = [];
+        const rows = bunkerHeight / bunkerBlockSize;
+        const cols = bunkerWidth / bunkerBlockSize;
+        for (let r = 0; r < rows; r++) {
+          blocks[r] = [];
+          for (let c = 0; c < cols; c++) {
+            let active = true;
+            if (r < 2 && (c < 2 - r || c >= cols - (2 - r))) active = false;
+            if (r >= rows - 4 && c >= 4 && c < cols - 4) active = false;
+            blocks[r][c] = active;
+          }
+        }
+        bunkers.push({ x: startX, y: bunkerY, rows: rows, cols: cols, blocks: blocks });
+      }
+    }
+
+    function checkBunkerCollision(bullet) {
+      for (let b = 0; b < bunkers.length; b++) {
+        const bunker = bunkers[b];
+        if (bullet.x + bullet.width > bunker.x && bullet.x < bunker.x + bunkerWidth &&
+            bullet.y + bullet.height > bunker.y && bullet.y < bunker.y + bunkerHeight) {
+          for (let r = 0; r < bunker.rows; r++) {
+            for (let c = 0; c < bunker.cols; c++) {
+              if (bunker.blocks[r][c]) {
+                const blockX = bunker.x + c * bunkerBlockSize;
+                const blockY = bunker.y + r * bunkerBlockSize;
+                if (bullet.x < blockX + bunkerBlockSize && bullet.x + bullet.width > blockX &&
+                    bullet.y < blockY + bunkerBlockSize && bullet.y + bullet.height > blockY) {
+                  bunker.blocks[r][c] = false;
+                  if (r > 0 && Math.random() < 0.5) bunker.blocks[r - 1][c] = false;
+                  if (r < bunker.rows - 1 && Math.random() < 0.5) bunker.blocks[r + 1][c] = false;
+                  if (c > 0 && Math.random() < 0.5) bunker.blocks[r][c - 1] = false;
+                  if (c < bunker.cols - 1 && Math.random() < 0.5) bunker.blocks[r][c + 1] = false;
+                  playSound('bunker');
+                  return true;
+                }
+              }
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    function initEnemies() {
+      enemies = [];
+      const colors = ['#ff007f', '#ff007f', '#00ff7f', '#00ff7f'];
+      const totalEnemiesWidth = enemyCols * enemyWidth + (enemyCols - 1) * enemyPaddingH;
+      const startX = (canvas.width - totalEnemiesWidth) / 2;
+      for (let r = 0; r < enemyRows; r++) {
+        for (let c = 0; c < enemyCols; c++) {
+          enemies.push({
+            x: startX + c * (enemyWidth + enemyPaddingH),
+            y: enemyOffsetTop + r * (enemyHeight + enemyPaddingV),
+            width: enemyWidth, height: enemyHeight,
+            alive: true, color: colors[r % colors.length],
+            eyeOffset: Math.random() > 0.5 ? 0 : 1
+          });
+        }
+      }
+    }
+
+    function resetGame() {
+      score = 0; isGameOver = false; isGameClear = false;
+      player.x = canvas.width / 2 - player.width / 2;
+      playerBullets = []; enemyBullets = []; bossShip.active = false;
+      enemyDirection = 1; enemySpeed = 1.0; enemyShootInterval = 1500;
+      lastBossSpawnCheck = Date.now();
+      initEnemies();
+      initBunkers();
+    }
+
+    function update() {
+      if (isGameOver || isGameClear) return;
+      const now = Date.now();
+
+      // 移動
+      if (keys['ArrowLeft'] && player.x > 0) player.x -= player.speed;
+      if (keys['ArrowRight'] && player.x < canvas.width - player.width) player.x += player.speed;
+
+      // 射撃
+      if (keys['Space'] && now - lastShotTime > shootDelay) {
+        playerBullets.push({ x: player.x + player.width / 2 - 2, y: player.y, width: 4, height: 10, color: '#ffff00' });
+        playSound('shoot'); lastShotTime = now;
+      }
+      
+      // 自機弾移動
+      for (let i = playerBullets.length - 1; i >= 0; i--) {
+        const b = playerBullets[i];
+        b.y -= playerBulletSpeed;
+        if (checkBunkerCollision(b)) { playerBullets.splice(i, 1); continue; }
+        if (b.y < 0) playerBullets.splice(i, 1);
+      }
+
+      // ボーナスボス
+      if (!bossShip.active && now - lastBossSpawnCheck > bossCheckInterval) {
+        if (Math.random() < 0.5) { bossShip.active = true; bossShip.x = -bossShip.width; }
+        lastBossSpawnCheck = now;
+      }
+      if (bossShip.active) {
+        bossShip.x += bossShip.speed;
+        if (bossShip.x > canvas.width) bossShip.active = false;
+      }
+
+      // 敵の移動
+      let touchEdge = false;
+      let aliveCount = 0;
+      const aliveEnemies = [];
+
+      enemies.forEach(e => {
+        if (e.alive) {
+          aliveCount++;
+          aliveEnemies.push(e);
+          e.x += enemySpeed * enemyDirection;
+          if (e.x + e.width > canvas.width - 10 || e.x < 10) touchEdge = true;
+          if (e.y + e.height >= player.y) { isGameOver = true; playSound('gameover'); }
+
+          bunkers.forEach(bunker => {
+            if (e.x + e.width > bunker.x && e.x < bunker.x + bunkerWidth &&
+                e.y + e.height > bunker.y && e.y < bunker.y + bunkerHeight) {
+              for (let r = 0; r < bunker.rows; r++) {
+                for (let c = 0; c < bunker.cols; c++) {
+                  const bx = bunker.x + c * bunkerBlockSize;
+                  const by = bunker.y + r * bunkerBlockSize;
+                  if (e.x < bx + bunkerBlockSize && e.x + e.width > bx &&
+                      e.y < by + bunkerBlockSize && e.y + e.height > by) {
+                    bunker.blocks[r][c] = false;
+                  }
+                }
+              }
+            }
+          });
+        }
+      });
+
+      if (aliveCount === 0) { isGameClear = true; return; }
+
+      if (touchEdge) {
+        enemyDirection *= -1;
+        enemies.forEach(e => { e.y += enemyDropDistance; });
+        enemySpeed += 0.02;
+        if(enemyShootInterval > 500) enemyShootInterval -= 50;
+      }
+
+      // 敵の攻撃
+      if (now - lastEnemyShotTime > enemyShootInterval && aliveEnemies.length > 0) {
+        const shooter = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
+        enemyBullets.push({ x: shooter.x + shooter.width/2 - 2, y: shooter.y + shooter.height, width: 4, height: 10, color: '#ff3300' });
+        lastEnemyShotTime = now;
+      }
+
+      // 敵弾移動
+      for (let i = enemyBullets.length - 1; i >= 0; i--) {
+        const eb = enemyBullets[i];
+        eb.y += enemyBulletSpeed;
+        if (checkBunkerCollision(eb)) { enemyBullets.splice(i, 1); continue; }
+        if (eb.x < player.x + player.width && eb.x + eb.width > player.x && eb.y < player.y + player.height && eb.y + eb.height > player.y) {
+          isGameOver = true; playSound('gameover');
+        }
+        if (eb.y > canvas.height) enemyBullets.splice(i, 1);
+      }
+
+      // 弾ヒット判定
+      for (let bI = playerBullets.length - 1; bI >= 0; bI--) {
+        const b = playerBullets[bI];
+        if (bossShip.active && b.x < bossShip.x + bossShip.width && b.x + b.width > bossShip.x && b.y < bossShip.y + bossShip.height && b.y + b.height > bossShip.y) {
+          score += bossShip.points; bossShip.active = false; playSound('boss'); playerBullets.splice(bI, 1); continue;
+        }
+        for (let i = 0; i < enemies.length; i++) {
+          const e = enemies[i];
+          if (e.alive && b.x < e.x + e.width && b.x + b.width > e.x && b.y < e.y + e.height && b.y + b.height > e.y) {
+            e.alive = false; score += 100; playSound('explosion'); playerBullets.splice(bI, 1); break;
+          }
+        }
+      }
+    }
+
+    function draw() {
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = 'rgba(0, 255, 204, 0.06)'; ctx.lineWidth = 1;
+      for (let x = 0; x < canvas.width; x += 20) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+
+      // 防衛壁
+      ctx.shadowBlur = 6; ctx.shadowColor = '#00ff55'; ctx.fillStyle = '#00ff55';
+      bunkers.forEach(bunker => {
+        for (let r = 0; r < bunker.rows; r++) {
+          for (let c = 0; c < bunker.cols; c++) {
+            if (bunker.blocks[r][c]) {
+              ctx.fillRect(bunker.x + c * bunkerBlockSize, bunker.y + r * bunkerBlockSize, bunkerBlockSize, bunkerBlockSize);
+            }
+          }
+        }
+      });
+
+      // ボーナスボス
+      if (bossShip.active) {
+        ctx.shadowBlur = 15; ctx.shadowColor = bossShip.color; ctx.fillStyle = bossShip.color;
+        ctx.fillRect(bossShip.x + 8, bossShip.y, bossShip.width - 16, bossShip.height);
+        ctx.fillRect(bossShip.x, bossShip.y + 4, bossShip.width, bossShip.height - 8);
+        ctx.fillStyle = '#fff'; ctx.fillRect(bossShip.x + 14, bossShip.y + 5, 17, 3);
+      }
+
+      // 敵（エイリアン）
+      enemies.forEach(e => {
+        if (e.alive) {
+          ctx.shadowBlur = 8; ctx.shadowColor = e.color; ctx.fillStyle = e.color;
+          ctx.fillRect(e.x + 4, e.y, e.width - 8, e.height);
+          ctx.fillRect(e.x, e.y + 5, e.width, e.height - 10);
+          ctx.fillRect(e.x + 6, e.y + e.height, 4, 3);
+          ctx.fillRect(e.x + e.width - 10, e.y + e.height, 4, 3);
+          ctx.fillStyle = '#000';
+          const eyeY = e.y + 6;
+          ctx.fillRect(e.x + 7 + e.eyeOffset, eyeY, 4, 4);
+          ctx.fillRect(e.x + e.width - 11 - e.eyeOffset, eyeY, 4, 4);
+        }
+      });
+
+      // プレイヤー・弾
+      ctx.shadowBlur = 10; ctx.shadowColor = player.color; ctx.fillStyle = player.color;
+      ctx.fillRect(player.x, player.y + 6, player.width, player.height - 6); ctx.fillRect(player.x + 10, player.y, 10, 6);
+
+      ctx.shadowBlur = 8; playerBullets.forEach(b => { ctx.shadowColor = b.color; ctx.fillStyle = b.color; ctx.fillRect(b.x, b.y, b.width, b.height); });
+      enemyBullets.forEach(eb => { ctx.shadowColor = eb.color; ctx.fillStyle = eb.color; ctx.fillRect(eb.x, eb.y, eb.width, eb.height); });
+
+      // UI
+      ctx.shadowBlur = 0; ctx.fillStyle = '#fff'; ctx.font = '18px "Courier New", monospace'; ctx.fillText(`SCORE: ${score}`, 15, 25);
+
+      // オーバーレイ
+      if (isGameOver || isGameClear) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.8)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.textAlign = 'center'; ctx.shadowBlur = 15;
+        if (isGameOver) { ctx.fillStyle = '#ff0055'; ctx.shadowColor = '#ff0055'; ctx.font = 'bold 36px "Courier New", monospace'; ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2); }
+        else { ctx.fillStyle = '#00ffcc'; ctx.shadowColor = '#00ffcc'; ctx.font = 'bold 36px "Courier New", monospace'; ctx.fillText('STAGE CLEAR!', canvas.width / 2, canvas.height / 2); }
+        ctx.shadowBlur = 0; ctx.fillStyle = '#fff'; ctx.font = '16px "Courier New", monospace'; 
+        ctx.fillText(`Final Score: ${score}`, canvas.width / 2, canvas.height / 2 + 30); 
+        ctx.fillText('Tap Screen or Press [R] to Restart', canvas.width / 2, canvas.height / 2 + 60); 
+        ctx.textAlign = 'left';
+      }
+    }
+
+    function gameLoop() { update(); draw(); requestAnimationFrame(gameLoop); }
+
+    initEnemies();
+    initBunkers();
+    gameLoop();
+  </script>
+</body>
+</html>
